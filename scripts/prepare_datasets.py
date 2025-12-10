@@ -49,9 +49,45 @@ DATASET_CONFIGS = {
         "answer_col": "answers",
         "prompt_template": "Question: {question} Answer: {answer}"
     },
+    "docvqa": {
+        "hf_id": "HuggingFaceM4/DocVQA",
+        "split": "train",
+        "image_col": "image",
+        "question_col": "question",
+        "answer_col": "answers",
+        "prompt_template": "Document Question: {question} Answer: {answer}"
+    },
+    "clevr": {
+        "hf_id": "HuggingFaceM4/CLEVR",
+        "split": "train",
+        "image_col": "image",
+        "question_col": "question",
+        "answer_col": "answer",
+        "prompt_template": "Logic Question: {question} Answer: {answer}"
+    },
+    "alpaca": {
+        "hf_id": "tatsu-lab/alpaca",
+        "split": "train",
+        "image_col": None, # Text-only
+        "question_col": "instruction", # + input
+        "answer_col": "output",
+        "prompt_template": "Instruction: {question} Response: {answer}"
+    },
+    "science_qa": {
+        "hf_id": "derek-thomas/ScienceQA",
+        "split": "train",
+        "image_col": "image",
+        "question_col": "question",
+        "answer_col": "answer", # Need to map index to choice
+        "prompt_template": "Science Question: {question} Answer: {answer}"
+    }
 }
 
 def save_image(image, path):
+    if image is None:
+        # Create black image for text-only
+        image = Image.new('RGB', (224, 224), color='black')
+    
     if image.mode != "RGB":
         image = image.convert("RGB")
     image.save(path)
@@ -88,18 +124,21 @@ def process_dataset(name, config, output_dir, num_samples=None):
                 
             try:
                 # Extract Image
-                if config['image_col'] not in item:
+                if config['image_col'] is None:
+                    image = None
+                elif config['image_col'] not in item:
                     # Skip if no image column (some rows might be missing it?)
-                    continue
-                    
-                image = item[config['image_col']]
+                    if name == 'science_qa' and item.get('image') is None:
+                         # ScienceQA has some text-only questions
+                         image = None
+                    else:
+                        continue
+                else:
+                    image = item[config['image_col']]
                 
                 # Generate filename
-                # Use a hash or ID if available, otherwise counter
-                # Using counter is risky for resuming unless we know the order is deterministic
-                # Ideally use item['image_id'] or similar
-                img_id = item.get('image_id', item.get('question_id', count))
-                img_filename = f"{name}_{img_id}.jpg"
+                # Use count to be safe and unique across datasets if we prefix
+                img_filename = f"{name}_{count}.jpg"
                 img_path = img_dir / img_filename
                 
                 # Check if image exists (Resume logic)
@@ -108,10 +147,20 @@ def process_dataset(name, config, output_dir, num_samples=None):
                 
                 # Extract Text
                 question = item[config['question_col']]
+                if name == 'alpaca' and item.get('input'):
+                    question += f" Input: {item['input']}"
                 
                 # Handle Answers
                 answer_raw = item[config['answer_col']]
-                if isinstance(answer_raw, list):
+                
+                if name == 'science_qa':
+                    # ScienceQA answer is index, choices is list
+                    choices = item['choices']
+                    try:
+                        answer = choices[int(answer_raw)]
+                    except:
+                        answer = str(answer_raw)
+                elif isinstance(answer_raw, list):
                     if len(answer_raw) > 0:
                         if isinstance(answer_raw[0], dict) and 'answer' in answer_raw[0]:
                              answer = answer_raw[0]['answer'] 
